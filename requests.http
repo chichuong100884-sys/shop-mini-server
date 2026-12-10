@@ -1,0 +1,161 @@
+@api = http://localhost:3001/api
+
+### ===== Đăng nhập admin (cần cho thêm/sửa/xóa sản phẩm) =====
+# @name login
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "admin@trasuashop.vn", "password": "admin123" }
+
+###
+@token = {{login.response.body.token}}
+
+### ===== Bước 2-3: sản phẩm & danh mục =====
+
+### 200 - 5 danh mục
+GET {{api}}/categories
+
+### 200 - phân trang: 4 sản phẩm rẻ nhất, total: 15, totalPages: 4
+GET {{api}}/products?page=1&limit=4&sort=price_asc
+
+### 200 - tìm kiếm không phân biệt dấu: ra 3 món "Trà Xanh ..."
+GET {{api}}/products?keyword=tra xanh
+
+### 200 - lọc theo danh mục (id 5 = Trà Sữa) + sắp xếp giá giảm dần
+GET {{api}}/products?categoryId=5&sort=price_desc
+
+### 400 - hai lỗi: sort và page (tiếng Việt)
+GET {{api}}/products?sort=abc&page=0
+
+### 400 - id không phải số
+GET {{api}}/products/abc
+
+### 404 - không có sản phẩm 999
+GET {{api}}/products/999
+
+### 401 - chưa đăng nhập thì không được thêm
+POST {{api}}/products
+Content-Type: application/json
+
+{ "name": "Trà thử", "price": 20000, "categoryId": 1 }
+
+### 400 - ba lỗi: tên, giá, danh mục
+POST {{api}}/products
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{ "name": "A", "price": -1 }
+
+### 400 - "Dữ liệu tham chiếu không tồn tại" (categoryId 99)
+POST {{api}}/products
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{ "name": "Trà thử", "price": 20000, "stock": 5, "categoryId": 99 }
+
+### 201 - thêm thành công
+# @name created
+POST {{api}}/products
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{ "name": "Trà Đào Cam Sả", "price": 32000, "stock": 20, "categoryId": 1, "description": "Món mới" }
+
+###
+@newId = {{created.response.body.id}}
+
+### 200 - sửa giá
+PUT {{api}}/products/{{newId}}
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{ "name": "Trà Đào Cam Sả", "price": 35000, "stock": 20, "categoryId": 1, "description": "Món mới" }
+
+### 204 - xóa (sản phẩm chưa có trong đơn nào)
+DELETE {{api}}/products/{{newId}}
+Authorization: Bearer {{token}}
+
+### ===== Bước 4: đặt hàng có transaction =====
+
+### 201 - 2 Trà Sữa Socola (33.000) + 1 Hồng Trà Đài Loan (21.000)
+# subtotal 87.000, ship 15.000, giảm 10% = 8.700 -> total 93.300; tồn kho id 14 giảm 2, id 1 giảm 1
+# @name order
+POST {{api}}/orders
+Content-Type: application/json
+
+{
+  "customer": { "name": "Nguyễn Văn A", "phone": "0901234567", "address": "12 Lê Lợi, Quận 1" },
+  "payment": "bank",
+  "coupon": "TRASUA10",
+  "items": [ { "productId": 14, "quantity": 2 }, { "productId": 1, "quantity": 1 } ]
+}
+
+###
+@code = {{order.response.body.code}}
+
+### 409 - đặt 50 Trà Sữa Khoai Môn (chỉ còn 10): tồn kho không đổi
+POST {{api}}/orders
+Content-Type: application/json
+
+{
+  "customer": { "name": "Nguyễn Văn A", "phone": "0901234567", "address": "12 Lê Lợi, Quận 1" },
+  "payment": "cod",
+  "items": [ { "productId": 15, "quantity": 50 } ]
+}
+
+### 409 - rollback: dòng 1 hợp lệ nhưng dòng 2 quá tồn => tồn kho id 2 vẫn nguyên
+POST {{api}}/orders
+Content-Type: application/json
+
+{
+  "customer": { "name": "Nguyễn Văn A", "phone": "0901234567", "address": "12 Lê Lợi, Quận 1" },
+  "payment": "cod",
+  "items": [ { "productId": 2, "quantity": 3 }, { "productId": 15, "quantity": 50 } ]
+}
+
+### 409 - món hết hàng (id 7)
+POST {{api}}/orders
+Content-Type: application/json
+
+{
+  "customer": { "name": "Nguyễn Văn A", "phone": "0901234567", "address": "12 Lê Lợi, Quận 1" },
+  "payment": "cod",
+  "items": [ { "productId": 7, "quantity": 1 } ]
+}
+
+### 400 - dữ liệu đặt hàng sai (có danh sách errors theo trường)
+POST {{api}}/orders
+Content-Type: application/json
+
+{ "customer": { "name": "A", "phone": "123", "address": "x" }, "payment": "visa", "items": [] }
+
+### 409 - xóa sản phẩm đã có trong đơn
+DELETE {{api}}/products/1
+Authorization: Bearer {{token}}
+
+### 200 - xem đơn bằng số điện thoại đã đặt
+GET {{api}}/orders/{{code}}?phone=0901234567
+
+### ===== Bài về nhà =====
+
+### 1. Danh sách đơn theo trạng thái (z.enum)
+GET {{api}}/orders?status=pending
+Authorization: Bearer {{token}}
+
+### 400 - trạng thái sai
+GET {{api}}/orders?status=abc
+Authorization: Bearer {{token}}
+
+### 2. Đổi trạng thái: pending -> preparing
+PATCH {{api}}/orders/{{code}}/status
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{ "status": "preparing" }
+
+### 3. Hủy đơn: cộng lại tồn kho từng sản phẩm trong một transaction (kiểm tra stock id 14 và 1)
+PATCH {{api}}/orders/{{code}}/status
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{ "status": "cancelled" }
