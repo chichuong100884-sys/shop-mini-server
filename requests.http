@@ -9,6 +9,7 @@ Content-Type: application/json
 
 ###
 @token = {{login.response.body.token}}
+@base = http://localhost:4000/api
 
 ### ===== Bước 2-3: sản phẩm & danh mục =====
 
@@ -159,3 +160,23 @@ Content-Type: application/json
 Authorization: Bearer {{token}}
 
 { "status": "cancelled" }
+
+### Đăng ký
+POST {{base}}/auth/register
+Content-Type: application/json
+
+{ "fullName": "Nguyễn Văn An", "email": "an@example.com", "password": "MatKhau123" }
+
+### Đăng nhập
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{ "email": "an@example.com", "password": "MatKhau123" }
+
+### Tôi là ai
+GET {{base}}/auth/me
+Authorization: Bearer {{token}}
+
+### Đơn của tôi
+GET {{base}}/orders/my
+Authorization: Bearer {{token}}
