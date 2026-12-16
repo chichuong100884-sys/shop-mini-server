@@ -1,22 +1,28 @@
-import { DEMO_PAYMENTS } from "../constants.js";
 import * as Order from "../models/order.model.js";
 import { HttpError } from "../utils/HttpError.js";
 
-// Chỉ chủ đơn, quản trị viên, hoặc người nhập đúng số điện thoại mới xem được đơn
-async function getAuthorizedRow(req) {
-    const row = await Order.findRowByCode(req.valid.params.code);
-    const phone = req.valid.query?.phone ?? "";
-    const allowed =
-        row &&
-        ((req.user && (req.user.role === "admin" || row.user_id === req.user.id)) ||
-            (phone !== "" && phone === row.phone));
-    // Cùng một thông báo cho cả hai trường hợp để không lộ mã đơn nào tồn tại
-    if (!allowed) throw new HttpError(404, "Không tìm thấy đơn hàng");
+// Tìm đơn theo mã và kiểm tra quyền truy cập:
+//  - admin: xem được mọi đơn
+//  - khách đăng nhập: chỉ xem đơn của mình
+//  - khách vãng lai: phải gửi kèm ?phone= đúng số điện thoại đã đặt hàng
+// Không có quyền cũng trả 404 để không lộ đơn đó có tồn tại
+async function loadOrderRow(req) {
+    const row = await Order.findRowByCode(req.params.code);
+
+    const isAdmin = req.user?.role === "admin";
+    const isOwner = Boolean(row && req.user && row.user_id === req.user.id);
+    const phone = typeof req.query.phone === "string" ? req.query.phone.trim() : "";
+    const phoneOk = Boolean(row && phone && phone === String(row.phone).trim());
+
+    if (!row || !(isAdmin || isOwner || phoneOk)) {
+        throw new HttpError(404, "Không tìm thấy đơn hàng");
+    }
     return row;
 }
 
+// userId luôn lấy từ token, không bao giờ lấy từ body do client gửi lên
 export async function create(req, res) {
-    const order = await Order.create({ ...req.valid.body, userId: req.user ? req.user.id : null });
+    const order = await Order.create({ ...req.valid.body, userId: req.user?.id ?? null });
     res.status(201).json(order);
 }
 
@@ -25,39 +31,38 @@ export async function getMine(req, res) {
 }
 
 export async function getByCode(req, res) {
-    res.json(await Order.buildOrder(await getAuthorizedRow(req)));
+    const row = await loadOrderRow(req);
+    res.json(await Order.buildOrder(row));
 }
 
-export async function getInvoice(req, res) {
-    res.json(await Order.getInvoice(await getAuthorizedRow(req)));
+export async function invoice(req, res) {
+    const row = await loadOrderRow(req);
+    res.json(await Order.getInvoice(row));
 }
 
 export async function pay(req, res) {
-    const row = await getAuthorizedRow(req);
-    const isAdmin = req.user?.role === "admin";
-    if (!isAdmin && !DEMO_PAYMENTS) throw new HttpError(403, "Thanh toán sẽ được quán xác nhận sau khi nhận tiền");
-    if (row.payment_method === "cod" && !isAdmin) {
-        throw new HttpError(400, "Đơn COD được thanh toán khi nhận hàng");
-    }
+    const row = await loadOrderRow(req);
     res.json(await Order.pay(row.id));
 }
 
 export async function cancel(req, res) {
-    const row = await getAuthorizedRow(req);
-    res.json(await Order.cancel(row.id, req.user?.role === "admin"));
+    const row = await loadOrderRow(req);
+    const byAdmin = req.user?.role === "admin";
+    res.json(await Order.cancel(row.id, byAdmin));
 }
 
-// ----- Quản trị -----
+// ----- Quản trị (route đã được requireAdmin bảo vệ) -----
+export async function stats(req, res) {
+    res.json(await Order.getStats());
+}
+
 export async function list(req, res) {
-    res.json(await Order.findAll(req.valid.query));
+    const { status } = req.valid?.query ?? {};
+    res.json(await Order.findAll({ status }));
 }
 
 export async function updateStatus(req, res) {
-    const row = await Order.findRowByCode(req.valid.params.code);
+    const row = await Order.findRowByCode(req.params.code);
     if (!row) throw new HttpError(404, "Không tìm thấy đơn hàng");
     res.json(await Order.changeStatus(row.id, req.valid.body.status, true));
-}
-
-export async function stats(req, res) {
-    res.json(await Order.getStats());
 }

@@ -1,27 +1,21 @@
 import { Router } from "express";
-import * as orderController from "../controllers/order.controller.js";
-import { requireAdmin, requireAuth } from "../middlewares/auth.js";
+import { optionalAuth, requireAuth } from "../middlewares/auth.js";
 import { validate } from "../middlewares/validate.js";
-import {
-    orderCodeSchema,
-    orderListQuerySchema,
-    orderSchema,
-    phoneQuerySchema,
-    statusBodySchema,
-} from "../validators/order.schema.js";
+import { orderCodeSchema, orderSchema } from "../validators/order.schema.js";
+import * as orderController from "../controllers/order.controller.js";
 
 const router = Router();
-const byCode = validate(orderCodeSchema, "params");
-const withPhone = validate(phoneQuerySchema, "query");
 
-router.post("/", validate(orderSchema), orderController.create);
-router.get("/", requireAdmin, validate(orderListQuerySchema, "query"), orderController.list); // ?status=pending
-router.get("/mine", requireAuth, orderController.getMine); // phải đặt trước /:code
+// Đơn của tôi: bắt buộc đăng nhập. Phải khai báo TRƯỚC /:code, nếu không "mine" bị hiểu là một mã đơn
+router.get("/mine", requireAuth, orderController.getMine);
 
-router.get("/:code", byCode, withPhone, orderController.getByCode);
-router.get("/:code/invoice", byCode, withPhone, orderController.getInvoice);
-router.post("/:code/pay", byCode, withPhone, orderController.pay);
-router.post("/:code/cancel", byCode, withPhone, orderController.cancel);
-router.patch("/:code/status", requireAdmin, byCode, validate(statusBodySchema), orderController.updateStatus);
+// Đặt hàng: khách đăng nhập (đơn gắn với tài khoản) hoặc khách vãng lai
+router.post("/", optionalAuth, validate(orderSchema), orderController.create);
+
+// Xem, thanh toán, hủy, hóa đơn: chủ đơn, admin, hoặc khách vãng lai kèm ?phone=
+router.get("/:code", optionalAuth, validate(orderCodeSchema, "params"), orderController.getByCode);
+router.get("/:code/invoice", optionalAuth, validate(orderCodeSchema, "params"), orderController.invoice);
+router.post("/:code/pay", optionalAuth, validate(orderCodeSchema, "params"), orderController.pay);
+router.post("/:code/cancel", optionalAuth, validate(orderCodeSchema, "params"), orderController.cancel);
 
 export default router;

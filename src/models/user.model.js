@@ -1,44 +1,26 @@
 import pool from "../config/db.js";
 
-const PUBLIC_COLUMNS = "id, email, name, phone, role";
+// Cột trong CSDL là name, nhưng API trả về fullName để khớp với client
+const PUBLIC_FIELDS = "id, name AS fullName, email, phone, role, created_at AS createdAt";
 
 export async function findByEmail(email) {
-    const [rows] = await pool.query("SELECT * FROM users WHERE email = ?", [email]);
-    return rows[0];
-}
-
-export async function findPublicById(id) {
-    const [rows] = await pool.query(`SELECT ${PUBLIC_COLUMNS} FROM users WHERE id = ?`, [id]);
-    return rows[0];
-}
-
-export async function create({ email, name, phone, passwordHash }) {
-    const [result] = await pool.query(
-        "INSERT INTO users (email, name, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'customer', ?)",
-        [email, name, phone, passwordHash, new Date()]
-    );
-    return findPublicById(result.insertId);
-}
-
-export async function createSession(userId, tokenHash, expiresAt) {
-    await pool.query("DELETE FROM sessions WHERE expires_at <= ?", [new Date()]);
-    await pool.query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)", [
-        tokenHash,
-        userId,
-        expiresAt,
-    ]);
-}
-
-export async function findBySession(tokenHash) {
+    // Lấy cả password_hash để so sánh khi đăng nhập
     const [rows] = await pool.query(
-        `SELECT u.id, u.email, u.name, u.phone, u.role
-         FROM sessions s JOIN users u ON u.id = s.user_id
-         WHERE s.token_hash = ? AND s.expires_at > ?`,
-        [tokenHash, new Date()]
+        `SELECT ${PUBLIC_FIELDS}, password_hash AS passwordHash FROM users WHERE email = ?`,
+        [email]
     );
     return rows[0];
 }
 
-export async function deleteSession(tokenHash) {
-    await pool.query("DELETE FROM sessions WHERE token_hash = ?", [tokenHash]);
+export async function findById(id) {
+    const [rows] = await pool.query(`SELECT ${PUBLIC_FIELDS} FROM users WHERE id = ?`, [id]);
+    return rows[0];
+}
+
+export async function create({ fullName, email, passwordHash, phone = "", role = "customer" }) {
+    const [result] = await pool.query(
+        "INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        [fullName, email, phone, passwordHash, role, new Date()]
+    );
+    return findById(result.insertId);
 }

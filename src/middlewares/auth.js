@@ -1,24 +1,44 @@
 import * as User from "../models/user.model.js";
+import { verifyToken } from "../utils/token.js";
 import { HttpError } from "../utils/HttpError.js";
-import { hashToken } from "../utils/security.js";
 
-// Đọc token trong header Authorization và gắn người dùng vào req.user (nếu có)
+// Chạy cho mọi request (gắn trong app.js).
+// Có header "Authorization: Bearer <token>" hợp lệ thì gắn req.user, ngược lại bỏ qua.
 export async function loadUser(req, res, next) {
-    req.user = null;
-    req.token = "";
-    const header = req.headers.authorization ?? "";
-    if (header.startsWith("Bearer ")) {
-        req.token = header.slice(7);
-        req.user = (await User.findBySession(hashToken(req.token))) ?? null;
+    const [scheme, token] = (req.headers.authorization || "").split(" ");
+    if (scheme === "Bearer" && token) {
+        try {
+            const payload = verifyToken(token);
+            const user = await User.findById(payload.sub);
+            if (user) req.user = user;
+        } catch {
+            // Token sai hoặc hết hạn: coi như chưa đăng nhập, route cần đăng nhập sẽ trả 401
+        }
     }
     next();
 }
 
-export const requireAuth = (req, res, next) =>
-    req.user ? next() : next(new HttpError(401, "Vui lòng đăng nhập"));
-
-export const requireAdmin = (req, res, next) => {
-    if (!req.user) return next(new HttpError(401, "Vui lòng đăng nhập"));
-    if (req.user.role !== "admin") return next(new HttpError(403, "Bạn không có quyền quản trị"));
+// Dùng ở route mà khách vãng lai vẫn được vào (đặt hàng, xem đơn bằng số điện thoại).
+// loadUser đã gắn req.user rồi nên chỉ cần cho đi tiếp.
+export function optionalAuth(req, res, next) {
     next();
-};
+}
+
+// Bắt buộc đăng nhập
+export function requireAuth(req, res, next) {
+    if (!req.user) throw new HttpError(401, "Bạn cần đăng nhập");
+    next();
+}
+
+// Phân quyền: chỉ cho phép các vai trò được liệt kê
+export const requireRole =
+    (...roles) =>
+        (req, res, next) => {
+            if (!req.user || !roles.includes(req.user.role)) {
+                throw new HttpError(403, "Bạn không có quyền thực hiện thao tác này");
+            }
+            next();
+        };
+
+// Gộp sẵn: đăng nhập + phải là admin
+export const requireAdmin = [requireAuth, requireRole("admin")];
